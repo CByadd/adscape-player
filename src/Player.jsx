@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchAssets } from "./api"; // Make sure this hits your Node API
+import { fetchAssets,BASE_URL } from "./api"; // You must define this to call your Node API
 
 // --- Persistent 8-digit ID ---
 const getOrCreateDeviceId = () => {
@@ -19,6 +19,24 @@ export default function Player() {
   const [index, setIndex] = useState(0);
   const [error, setError] = useState(null);
 
+  // --- Track each asset play to backend ---
+  const trackPlay = async (assetUrl) => {
+    try {
+      await fetch(`${BASE_URL}/track-play`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          screen_id: SCREEN_ID,
+          asset_url: assetUrl,
+          played_at: new Date().toISOString(),
+        }),
+      });
+    } catch (err) {
+      console.error("❌ Failed to track play:", err);
+    }
+  };
+
+  // --- Handle online/offline status ---
   useEffect(() => {
     const handleOnline = () => setOnline(true);
     const handleOffline = () => {
@@ -35,6 +53,7 @@ export default function Player() {
     };
   }, []);
 
+  // --- Fetch assets from server ---
   useEffect(() => {
     const getAssets = async () => {
       if (!online) return;
@@ -58,18 +77,24 @@ export default function Player() {
     getAssets();
   }, [online]);
 
-
-
-  
+  // --- Rotate assets every 10s and track plays ---
   useEffect(() => {
     if (assets.length > 0) {
+      trackPlay(assets[0].asset_url); // First play immediately
+
       const interval = setInterval(() => {
-        setIndex((i) => (i + 1) % assets.length);
-      }, 10000); // every 10 seconds
+        setIndex((i) => {
+          const nextIndex = (i + 1) % assets.length;
+          trackPlay(assets[nextIndex].asset_url); // Track this play
+          return nextIndex;
+        });
+      }, 10000); // Rotate every 10s
+
       return () => clearInterval(interval);
     }
   }, [assets]);
 
+  // --- Loading/Error UI ---
   const renderScreenIdView = (message) => (
     <div className="h-screen w-screen flex flex-col justify-center items-center bg-black text-white">
       <h1 className="text-3xl mb-2">Device ID:</h1>
@@ -84,6 +109,7 @@ export default function Player() {
 
   const asset = assets[index];
 
+  // --- Player View ---
   return (
     <div className="h-screen w-screen bg-black">
       {asset.asset_url.endsWith(".mp4") ? (
