@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import { fetchAssets, checkHealth, BASE_URL } from "./api"; // You must define this to call your Node API
+import { fetchAssets, checkHealth, BASE_URL } from "./api";
 
 // --- Persistent 8-digit ID ---
 const getOrCreateDeviceId = () => {
   const stored = localStorage.getItem("screen_id");
   if (stored) return stored;
 
-  const id = Math.floor(10000000 + Math.random() * 90000000).toString(); // 8-digit
+  const id = Math.floor(10000000 + Math.random() * 90000000).toString();
   localStorage.setItem("screen_id", id);
   return id;
 };
@@ -18,7 +18,26 @@ export default function Player() {
   const [assets, setAssets] = useState([]);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState(null);
-  const [serverStatus, setServerStatus] = useState('checking');
+  const [serverStatus, setServerStatus] = useState("checking");
+  const [loading, setLoading] = useState(true); // ✅ New
+
+  // --- Preload helper ---
+  const preloadAsset = (url) => {
+    return new Promise((resolve) => {
+      if (url.endsWith(".mp4")) {
+        const video = document.createElement("video");
+        video.src = url;
+        video.preload = "auto";
+        video.oncanplaythrough = resolve;
+        video.onerror = resolve;
+      } else {
+        const img = new Image();
+        img.src = url;
+        img.onload = resolve;
+        img.onerror = resolve;
+      }
+    });
+  };
 
   // --- Track each asset play to backend ---
   const trackPlay = async (assetUrl) => {
@@ -54,44 +73,41 @@ export default function Player() {
     };
   }, []);
 
-  // --- Check server health ---
+  // --- Load assets immediately on mount ---
   useEffect(() => {
-    const checkServer = async () => {
+    const init = async () => {
       try {
-        await checkHealth();
-        setServerStatus('connected');
-      } catch (err) {
-        console.error("❌ Server health check failed:", err);
-        setServerStatus('disconnected');
-      }
-    };
+        // ✅ Run health check in background
+        checkHealth()
+          .then(() => setServerStatus("connected"))
+          .catch(() => setServerStatus("disconnected"));
 
-    checkServer();
-  }, []);
+        if (!online) {
+          setLoading(false);
+          return;
+        }
 
-  // --- Fetch assets from server ---
-  useEffect(() => {
-    const getAssets = async () => {
-      if (!online || serverStatus !== 'connected') return;
-
-      try {
+        // ✅ Fetch assets immediately
         const data = await fetchAssets(SCREEN_ID);
         if (!Array.isArray(data) || data.length === 0) {
           setError("No assets found for this screen");
           setAssets([]);
         } else {
+          // Preload for smooth playback
+          await Promise.all(data.map(asset => preloadAsset(asset.assetUrl)));
           setAssets(data);
           setError(null);
         }
       } catch (err) {
-        console.error("❌ Fetch failed:", err);
+        console.error("❌ Initial fetch failed:", err);
         setError("Failed to connect to server");
-        setAssets([]);
+      } finally {
+        setLoading(false); // ✅ Assets loaded (or failed)
       }
     };
 
-    getAssets();
-  }, [online, serverStatus]);
+    init();
+  }, [online]);
 
   // --- Rotate assets every 10s and track plays ---
   useEffect(() => {
@@ -101,32 +117,60 @@ export default function Player() {
       const interval = setInterval(() => {
         setIndex((i) => {
           const nextIndex = (i + 1) % assets.length;
-          trackPlay(assets[nextIndex].assetUrl); // Track this play
+          trackPlay(assets[nextIndex].assetUrl);
           return nextIndex;
         });
-      }, 10000); // Rotate every 10s
+      }, 10000);
 
       return () => clearInterval(interval);
     }
   }, [assets]);
 
-  // --- Loading/Error UI ---
+  // --- UI for Screen ID, Indicators, and Status ---
   const renderScreenIdView = (message) => (
     <div className="h-screen w-screen flex flex-col justify-center items-center bg-black text-white">
       <h1 className="text-3xl mb-2">Device ID:</h1>
       <h2 className="text-6xl font-mono">{SCREEN_ID}</h2>
       <p className="mt-6 text-gray-400">{message}</p>
-      <div className="mt-4 flex items-center gap-2">
-        <div className={`w-3 h-3 rounded-full ${serverStatus === 'connected' ? 'bg-green-500' : serverStatus === 'disconnected' ? 'bg-red-500' : 'bg-yellow-500'}`}></div>
-        <span className="text-sm">
-          {serverStatus === 'connected' ? 'Server Connected' : 
-           serverStatus === 'disconnected' ? 'Server Disconnected' : 
-           'Checking Server...'}
-        </span>
+
+      <div className="mt-4 flex flex-col gap-2">
+        {/* Internet Indicator */}
+        <div className="flex items-center gap-2">
+          <div
+            className={`w-3 h-3 rounded-full ${
+              online ? "bg-green-500" : "bg-red-500"
+            }`}
+          ></div>
+          <span className="text-sm">
+            {online ? "Internet Connected" : "No Internet"}
+          </span>
+        </div>
+
+        {/* Server Indicator */}
+        <div className="flex items-center gap-2">
+          <div
+            className={`w-3 h-3 rounded-full ${
+              serverStatus === "connected"
+                ? "bg-green-500"
+                : serverStatus === "disconnected"
+                ? "bg-red-500"
+                : "bg-yellow-500"
+            }`}
+          ></div>
+          <span className="text-sm">
+            {serverStatus === "connected"
+              ? "Server Connected"
+              : serverStatus === "disconnected"
+              ? "Server Disconnected"
+              : "Checking Server..."}
+          </span>
+        </div>
       </div>
     </div>
   );
 
+  // --- Show initial indicators until assets ready ---
+  if (loading) return renderScreenIdView("Fetching assets...");
   if (!online) return renderScreenIdView("Waiting for internet connection...");
   if (error) return renderScreenIdView(error);
   if (assets.length === 0) return renderScreenIdView("No content assigned.");
