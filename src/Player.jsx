@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchAssets,BASE_URL } from "./api"; // You must define this to call your Node API
+import { fetchAssets, checkHealth, BASE_URL } from "./api"; // You must define this to call your Node API
 
 // --- Persistent 8-digit ID ---
 const getOrCreateDeviceId = () => {
@@ -18,6 +18,7 @@ export default function Player() {
   const [assets, setAssets] = useState([]);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState(null);
+  const [serverStatus, setServerStatus] = useState('checking');
 
   // --- Track each asset play to backend ---
   const trackPlay = async (assetUrl) => {
@@ -53,10 +54,25 @@ export default function Player() {
     };
   }, []);
 
+  // --- Check server health ---
+  useEffect(() => {
+    const checkServer = async () => {
+      try {
+        await checkHealth();
+        setServerStatus('connected');
+      } catch (err) {
+        console.error("❌ Server health check failed:", err);
+        setServerStatus('disconnected');
+      }
+    };
+
+    checkServer();
+  }, []);
+
   // --- Fetch assets from server ---
   useEffect(() => {
     const getAssets = async () => {
-      if (!online) return;
+      if (!online || serverStatus !== 'connected') return;
 
       try {
         const data = await fetchAssets(SCREEN_ID);
@@ -75,17 +91,17 @@ export default function Player() {
     };
 
     getAssets();
-  }, [online]);
+  }, [online, serverStatus]);
 
   // --- Rotate assets every 10s and track plays ---
   useEffect(() => {
     if (assets.length > 0) {
-      trackPlay(assets[0].asset_url); // First play immediately
+      trackPlay(assets[0].assetUrl); // First play immediately
 
       const interval = setInterval(() => {
         setIndex((i) => {
           const nextIndex = (i + 1) % assets.length;
-          trackPlay(assets[nextIndex].asset_url); // Track this play
+          trackPlay(assets[nextIndex].assetUrl); // Track this play
           return nextIndex;
         });
       }, 10000); // Rotate every 10s
@@ -100,6 +116,14 @@ export default function Player() {
       <h1 className="text-3xl mb-2">Device ID:</h1>
       <h2 className="text-6xl font-mono">{SCREEN_ID}</h2>
       <p className="mt-6 text-gray-400">{message}</p>
+      <div className="mt-4 flex items-center gap-2">
+        <div className={`w-3 h-3 rounded-full ${serverStatus === 'connected' ? 'bg-green-500' : serverStatus === 'disconnected' ? 'bg-red-500' : 'bg-yellow-500'}`}></div>
+        <span className="text-sm">
+          {serverStatus === 'connected' ? 'Server Connected' : 
+           serverStatus === 'disconnected' ? 'Server Disconnected' : 
+           'Checking Server...'}
+        </span>
+      </div>
     </div>
   );
 
@@ -112,10 +136,10 @@ export default function Player() {
   // --- Player View ---
   return (
     <div className="h-screen w-screen bg-black">
-      {asset.asset_url.endsWith(".mp4") ? (
+      {asset.assetUrl.endsWith(".mp4") ? (
         <video
-          key={asset.asset_url}
-          src={asset.asset_url}
+          key={asset.assetUrl}
+          src={asset.assetUrl}
           autoPlay
           muted
           loop
@@ -123,7 +147,7 @@ export default function Player() {
         />
       ) : (
         <img
-          src={asset.asset_url}
+          src={asset.assetUrl}
           alt={`Slot ${asset.slot_number}`}
           className="w-full h-full object-contain"
         />
